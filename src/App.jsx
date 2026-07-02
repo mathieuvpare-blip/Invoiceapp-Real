@@ -6,37 +6,10 @@ function uid() {
   return crypto.randomUUID();
 }
 
-const DEFAULT_HOTELS = [
-  { id: uid(), name: "Argonaut Hotel", address: "495 Jefferson St, San Francisco, CA 94109" },
-  { id: uid(), name: "Estancia La Jolla Hotel & Spa", address: "9700 N. Torrey Pines Rd, La Jolla, CA 92037" },
-  { id: uid(), name: "Kona Kai San Diego Resort", address: "1551 Shelter Island Dr, San Diego, CA 92106" },
-  { id: uid(), name: "L'Auberge Del Mar", address: "1540 Camino Del Mar, Del Mar, CA 92014" },
-  { id: uid(), name: "River Terrace Inn", address: "1600 Soscol Ave, Napa, CA 94559" },
-  { id: uid(), name: "San Diego Mission Bay Resort", address: "1775 E Mission Bay Dr, San Diego, CA 92109" },
-  { id: uid(), name: "The Napa Valley Wine Train", address: "1275 McKinstry St, Napa, CA 94559" },
-  { id: uid(), name: "The Portofino Hotel & Marina", address: "260 Portofino Way, Redondo Beach, CA 90277" },
-  { id: uid(), name: "Gateway Canyons Resort & Spa", address: "43200 CO-141, Gateway, CO 81522" },
-  { id: uid(), name: "Inn on Fifth", address: "699 5th Ave S, Naples, FL 34102" },
-  { id: uid(), name: "LaPlaya Beach & Golf Resort", address: "9891 Gulf Shore Dr, Naples, FL 34108" },
-  { id: uid(), name: "Little Palm Island Resort & Spa", address: "28500 Overseas Hwy, Little Torch Key, FL 33042" },
-  { id: uid(), name: "Marquesa Hotel", address: "600 Fleming St, Key West, FL 33040" },
-  { id: uid(), name: "Ocean Key Resort & Spa", address: "0 Duval St, Key West, FL 33040" },
-  { id: uid(), name: "Pelican Grand Beach Resort", address: "2000 N Ocean Blvd, Fort Lauderdale, FL 33305" },
-  { id: uid(), name: "Sole Miami, A Noble House Resort", address: "17315 Collins Ave, Sunny Isles Beach, FL 33160" },
-  { id: uid(), name: "Jekyll Island Club Resort", address: "371 Riverview Dr, Jekyll Island, GA 31527" },
-  { id: uid(), name: "Jekyll Ocean Club", address: "80 Ocean Way, Jekyll Island, GA 31527" },
-  { id: uid(), name: "Chatham Inn Relais & Chateaux", address: "359 Main St, Chatham, MA 02633" },
-  { id: uid(), name: "Corazon Cabo Resort & Spa", address: "Pelicanos 225, El Medano Ejidal, 23453 Cabo San Lucas, BCS, Mexico" },
-  { id: uid(), name: "The Baxter Hotel", address: "105 W Main St, Bozeman, MT 59715" },
-  { id: uid(), name: "Hart's Camp", address: "33315-B Cape Kiwanda Dr, Pacific City, OR 97135" },
-  { id: uid(), name: "Headlands Coastal Lodge & Spa", address: "33000 Cape Kiwanda Dr, Pacific City, OR 97135" },
-  { id: uid(), name: "Inn at Cape Kiwanda", address: "33105 Cape Kiwanda Dr, Pacific City, OR 97135" },
-  { id: uid(), name: "The Stella Hotel", address: "4100 Lake Atlas Dr, Bryan, TX 77807" },
-  { id: uid(), name: "The Edgewater Hotel", address: "2411 Alaskan Way, Pier 67, Seattle, WA 98121" },
-  { id: uid(), name: "Hotel Terra Jackson Hole", address: "3335 West Village Dr, Teton Village, WY 83025" },
-  { id: uid(), name: "Snake River Sporting Club", address: "14885 Sporting Club Rd, Jackson, WY 83001" },
-  { id: uid(), name: "Teton Mountain Lodge & Spa", address: "3385 Cody Ln, Teton Village, WY 83025" },
-  { id: uid(), name: "Teton Private Residences", address: "c/o Teton Mountain Lodge & Spa, 3385 Cody Ln, Teton Village, WY 83025" },
+const SAMPLE_CLIENTS = [
+  { id: uid(), name: "Acme Corp", address: "123 Main St, Springfield, IL 62701" },
+  { id: uid(), name: "Globex Industries", address: "456 Market Ave, Austin, TX 78701" },
+  { id: uid(), name: "Initech LLC", address: "789 Elm St, Denver, CO 80202" },
 ];
 
 const DEFAULT_SERVICES = [
@@ -264,10 +237,10 @@ function Select({ value, onChange, children, style, ...props }) {
   );
 }
 
-// Multi-select checklist popover for picking several hotels at once
-function MultiHotelPicker({ hotels, selectedIds, onToggle, onAddAll, onClose }) {
+// Multi-select checklist popover for picking several clients at once
+function MultiClientPicker({ clients, selectedIds, onToggle, onAddAll, onClose }) {
   const [query, setQuery] = useState("");
-  const filtered = hotels.filter((h) => h.name.toLowerCase().includes(query.toLowerCase()));
+  const filtered = clients.filter((h) => h.name.toLowerCase().includes(query.toLowerCase()));
   const ref = useRef(null);
 
   useEffect(() => {
@@ -299,13 +272,13 @@ function MultiHotelPicker({ hotels, selectedIds, onToggle, onAddAll, onClose }) 
           autoFocus
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search hotels..."
+          placeholder="Search clients..."
           style={{ width: "100%", border: `1px solid ${C.border}`, borderRadius: 7, padding: "8px 10px", fontSize: 14 }}
         />
       </div>
       <div style={{ maxHeight: 280, overflowY: "auto" }}>
         {filtered.length === 0 && (
-          <p style={{ padding: "14px 16px", fontSize: 13, color: "var(--color-text-tertiary)", margin: 0 }}>No hotels match.</p>
+          <p style={{ padding: "14px 16px", fontSize: 13, color: "var(--color-text-tertiary)", margin: 0 }}>No clients match.</p>
         )}
         {filtered.map((h) => {
           const checked = selectedIds.includes(h.id);
@@ -323,7 +296,7 @@ function MultiHotelPicker({ hotels, selectedIds, onToggle, onAddAll, onClose }) 
               }}
             >
               <input type="checkbox" checked={checked} onChange={() => onToggle(h.id)} style={{ width: 16, height: 16, accentColor: C.brass }} />
-              <span style={{ color: C.navy }}>{h.name || "(unnamed hotel)"}</span>
+              <span style={{ color: C.navy }}>{h.name || "(unnamed client)"}</span>
             </label>
           );
         })}
@@ -546,7 +519,7 @@ function buildZipBlob(files) {
   return new Blob(allParts, { type: "application/zip" });
 }
 
-function buildInvoicePdfBlob(business, hotel, lines, invoiceNumber, invoiceDateStr) {
+function buildInvoicePdfBlob(business, client, lines, invoiceNumber, invoiceDateStr) {
   const pdf = createSimplePdf();
   const margin = 56;
   const navy = [27, 42, 65];
@@ -583,10 +556,10 @@ function buildInvoicePdfBlob(business, hotel, lines, invoiceNumber, invoiceDateS
   const billToTop = y;
   pdf.text("BILLED TO", margin, y, { size: 9, bold: true, color: lightGray });
   y += 15;
-  pdf.text(hotel.name || "Hotel name", margin, y, { size: 12, bold: true, color: navy });
+  pdf.text(client.name || "Client name", margin, y, { size: 12, bold: true, color: navy });
   y += 14;
-  const hotelAddrLines = (hotel.address || "").split("\n").filter(Boolean);
-  hotelAddrLines.forEach((line) => {
+  const clientAddrLines = (client.address || "").split("\n").filter(Boolean);
+  clientAddrLines.forEach((line) => {
     pdf.text(line, margin, y, { size: 9.5, color: gray });
     y += 12;
   });
@@ -679,7 +652,6 @@ export default function InvoiceGenerator() {
   const [saving, setSaving] = useState(false);
   const [savedNote, setSavedNote] = useState("");
   const [showSettings, setShowSettings] = useState(false);
-  const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [settingsTab, setSettingsTab] = useState("business");
   const [pickerOpen, setPickerOpen] = useState(false);
 
@@ -698,11 +670,11 @@ export default function InvoiceGenerator() {
   const [invoiceNumberWarning, setInvoiceNumberWarning] = useState("");
   const [backupMessage, setBackupMessage] = useState(null);
 
-  const [hotels, setHotels] = useState(DEFAULT_HOTELS);
+  const [clients, setClients] = useState([]);
   const [services, setServices] = useState(DEFAULT_SERVICES);
 
-  const [selectedHotelIds, setSelectedHotelIds] = useState([]);
-  const [hotelLines, setHotelLines] = useState({});
+  const [selectedClientIds, setSelectedClientIds] = useState([]);
+  const [clientLines, setClientLines] = useState({});
   const [invoiceDate, setInvoiceDate] = useState(() => new Date().toISOString().slice(0, 10));
 
   const [generating, setGenerating] = useState(false);
@@ -718,7 +690,7 @@ export default function InvoiceGenerator() {
         if (value) {
           const parsed = JSON.parse(value);
           if (parsed.business) setBusiness((b) => ({ ...b, ...parsed.business }));
-          if (parsed.hotels && parsed.hotels.length) setHotels(parsed.hotels);
+          if (parsed.clients && parsed.clients.length) setClients(parsed.clients);
           if (parsed.services && parsed.services.length) setServices(parsed.services);
         }
       } catch (e) {
@@ -735,7 +707,7 @@ export default function InvoiceGenerator() {
     if (saveTimeout.current) clearTimeout(saveTimeout.current);
     saveTimeout.current = setTimeout(async () => {
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify({ business, hotels, services }));
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({ business, clients, services }));
         setSavedNote("Saved");
         setTimeout(() => setSavedNote(""), 1500);
       } catch (e) {
@@ -745,7 +717,7 @@ export default function InvoiceGenerator() {
       }
     }, 600);
     return () => clearTimeout(saveTimeout.current);
-  }, [business, hotels, services, loaded]);
+  }, [business, clients, services, loaded]);
 
   function updateBusiness(field, value) {
     setBusiness((b) => ({ ...b, [field]: value }));
@@ -765,7 +737,7 @@ export default function InvoiceGenerator() {
       version: 1,
       exportedAt: new Date().toISOString(),
       business,
-      hotels,
+      clients,
       services,
     };
     const json = JSON.stringify(payload, null, 2);
@@ -795,7 +767,7 @@ export default function InvoiceGenerator() {
           return;
         }
         if (parsed.business) setBusiness((b) => ({ ...b, ...parsed.business }));
-        if (parsed.hotels && parsed.hotels.length) setHotels(parsed.hotels);
+        if (parsed.clients && parsed.clients.length) setClients(parsed.clients);
         if (parsed.services && parsed.services.length) setServices(parsed.services);
         setBackupMessage({
           type: "success",
@@ -809,20 +781,19 @@ export default function InvoiceGenerator() {
     e.target.value = "";
   }
 
-  function addHotel() {
-    setHotels((hs) => [...hs, { id: uid(), name: "", address: "" }]);
+  function addClient() {
+    setClients((hs) => [...hs, { id: uid(), name: "", address: "" }]);
   }
-  function resetHotelsToDefault() {
-    setHotels(DEFAULT_HOTELS.map((h) => ({ ...h, id: uid() })));
-    setShowResetConfirm(false);
+  function loadSampleClients() {
+    setClients((hs) => [...hs, ...SAMPLE_CLIENTS.map((c) => ({ ...c, id: uid() }))]);
   }
-  function updateHotel(id, field, value) {
-    setHotels((hs) => hs.map((h) => (h.id === id ? { ...h, [field]: value } : h)));
+  function updateClient(id, field, value) {
+    setClients((hs) => hs.map((h) => (h.id === id ? { ...h, [field]: value } : h)));
   }
-  function removeHotel(id) {
-    setHotels((hs) => hs.filter((h) => h.id !== id));
-    setSelectedHotelIds((ids) => ids.filter((i) => i !== id));
-    setHotelLines((lines) => {
+  function removeClient(id) {
+    setClients((hs) => hs.filter((h) => h.id !== id));
+    setSelectedClientIds((ids) => ids.filter((i) => i !== id));
+    setClientLines((lines) => {
       const copy = { ...lines };
       delete copy[id];
       return copy;
@@ -839,28 +810,28 @@ export default function InvoiceGenerator() {
     setServices((ss) => ss.filter((s) => s.id !== id));
   }
 
-  function toggleHotelSelected(id) {
-    setSelectedHotelIds((ids) => {
+  function toggleClientSelected(id) {
+    setSelectedClientIds((ids) => {
       if (ids.includes(id)) {
         return ids.filter((i) => i !== id);
       }
-      setHotelLines((lines) => (lines[id] ? lines : { ...lines, [id]: [] }));
+      setClientLines((lines) => (lines[id] ? lines : { ...lines, [id]: [] }));
       return [...ids, id];
     });
   }
 
-  function removeSelectedHotel(id) {
-    setSelectedHotelIds((ids) => ids.filter((i) => i !== id));
+  function removeSelectedClient(id) {
+    setSelectedClientIds((ids) => ids.filter((i) => i !== id));
   }
 
-  function addServiceToHotel(hotelId, serviceId) {
+  function addServiceToClient(clientId, serviceId) {
     const service = services.find((s) => s.id === serviceId);
     if (!service) return;
-    setHotelLines((lines) => {
-      const current = lines[hotelId] || [];
+    setClientLines((lines) => {
+      const current = lines[clientId] || [];
       return {
         ...lines,
-        [hotelId]: [
+        [clientId]: [
           ...current,
           {
             lineId: uid(),
@@ -878,11 +849,11 @@ export default function InvoiceGenerator() {
   function addServiceToAllSelected(serviceId) {
     const service = services.find((s) => s.id === serviceId);
     if (!service) return;
-    setHotelLines((lines) => {
+    setClientLines((lines) => {
       const updated = { ...lines };
-      selectedHotelIds.forEach((hotelId) => {
-        const current = updated[hotelId] || [];
-        updated[hotelId] = [
+      selectedClientIds.forEach((clientId) => {
+        const current = updated[clientId] || [];
+        updated[clientId] = [
           ...current,
           {
             lineId: uid(),
@@ -898,51 +869,51 @@ export default function InvoiceGenerator() {
     });
   }
 
-  function updateHotelLine(hotelId, lineId, field, value) {
-    setHotelLines((lines) => ({
+  function updateClientLine(clientId, lineId, field, value) {
+    setClientLines((lines) => ({
       ...lines,
-      [hotelId]: (lines[hotelId] || []).map((ln) =>
+      [clientId]: (lines[clientId] || []).map((ln) =>
         ln.lineId === lineId ? { ...ln, [field]: value } : ln
       ),
     }));
   }
 
-  function removeHotelLine(hotelId, lineId) {
-    setHotelLines((lines) => ({
+  function removeClientLine(clientId, lineId) {
+    setClientLines((lines) => ({
       ...lines,
-      [hotelId]: (lines[hotelId] || []).filter((ln) => ln.lineId !== lineId),
+      [clientId]: (lines[clientId] || []).filter((ln) => ln.lineId !== lineId),
     }));
   }
 
-  function hotelTotal(hotelId) {
-    return (hotelLines[hotelId] || []).reduce((sum, ln) => sum + lineTotal(ln), 0);
+  function clientTotal(clientId) {
+    return (clientLines[clientId] || []).reduce((sum, ln) => sum + lineTotal(ln), 0);
   }
 
-  function hotelTaxTotal(hotelId) {
+  function clientTaxTotal(clientId) {
     const rate = (Number(business.taxRate) || 0) / 100;
-    return (hotelLines[hotelId] || []).reduce((sum, ln) => sum + (ln.taxed ? lineTotal(ln) * rate : 0), 0);
+    return (clientLines[clientId] || []).reduce((sum, ln) => sum + (ln.taxed ? lineTotal(ln) * rate : 0), 0);
   }
 
-  function hotelGrandTotal(hotelId) {
-    return hotelTotal(hotelId) + hotelTaxTotal(hotelId);
+  function clientGrandTotal(clientId) {
+    return clientTotal(clientId) + clientTaxTotal(clientId);
   }
 
-  function getHotel(id) {
-    return hotels.find((h) => h.id === id);
+  function getClient(id) {
+    return clients.find((h) => h.id === id);
   }
 
-  const batchTotal = selectedHotelIds.reduce((sum, id) => sum + hotelGrandTotal(id), 0);
+  const batchTotal = selectedClientIds.reduce((sum, id) => sum + clientGrandTotal(id), 0);
 
   async function generateAll() {
     setError("");
-    const toGenerate = selectedHotelIds.map((id) => getHotel(id)).filter(Boolean);
+    const toGenerate = selectedClientIds.map((id) => getClient(id)).filter(Boolean);
     if (toGenerate.length === 0) {
-      setError("Select at least one hotel before generating invoices.");
+      setError("Select at least one client before generating invoices.");
       return;
     }
     const missingName = toGenerate.find((h) => !h.name.trim());
     if (missingName) {
-      setError("One of the selected hotels is missing a name. Check your hotel roster in settings.");
+      setError("One of the selected clients is missing a name. Check your client roster in settings.");
       return;
     }
     setGenerating(true);
@@ -950,11 +921,11 @@ export default function InvoiceGenerator() {
       let num = business.nextInvoiceNumber || 1;
       const pdfFiles = [];
 
-      for (const hotel of toGenerate) {
-        const lines = hotelLines[hotel.id] || [];
-        const blob = buildInvoicePdfBlob(business, hotel, lines, num, invoiceDate);
+      for (const client of toGenerate) {
+        const lines = clientLines[client.id] || [];
+        const blob = buildInvoicePdfBlob(business, client, lines, num, invoiceDate);
         const arrayBuffer = await blob.arrayBuffer();
-        const safeName = (hotel.name || "hotel").replace(/[^a-z0-9]+/gi, "_").toLowerCase();
+        const safeName = (client.name || "client").replace(/[^a-z0-9]+/gi, "_").toLowerCase();
         pdfFiles.push({
           name: `invoice_${String(num).padStart(4, "0")}_${safeName}.pdf`,
           data: new Uint8Array(arrayBuffer),
@@ -973,7 +944,7 @@ export default function InvoiceGenerator() {
         downloadName = pdfFiles[0].name;
       } else {
         downloadBlob = buildZipBlob(pdfFiles);
-        downloadName = `Noble_House_Invoices_${monthLabel}.zip`;
+        downloadName = `Invoices_${monthLabel}.zip`;
       }
 
       const blobUrl = URL.createObjectURL(downloadBlob);
@@ -999,8 +970,8 @@ export default function InvoiceGenerator() {
   }
 
   function clearMonthlySelections() {
-    setSelectedHotelIds([]);
-    setHotelLines({});
+    setSelectedClientIds([]);
+    setClientLines({});
   }
 
   const inputStyle = { width: "100%" };
@@ -1020,7 +991,7 @@ export default function InvoiceGenerator() {
       >
         <div>
           <p style={{ margin: 0, fontSize: 11, letterSpacing: "0.06em", color: C.brassLight, textTransform: "uppercase" }}>
-            Noble House Hotels &amp; Resorts
+            {business.name || "Invoice Generator"}
           </p>
           <h1 style={{ margin: "4px 0 0", color: "#fff", fontWeight: 500 }}>Invoice generator</h1>
         </div>
@@ -1049,7 +1020,7 @@ export default function InvoiceGenerator() {
           <div style={{ display: "flex", borderBottom: `1px solid ${C.border}`, padding: "0 1.25rem", gap: 4 }}>
             {[
               ["business", "Your business"],
-              ["hotels", `Hotel roster (${hotels.length})`],
+              ["clients", `Client roster (${clients.length})`],
               ["services", `Services (${services.length})`],
               ["backup", "Backup"],
             ].map(([key, label]) => (
@@ -1145,47 +1116,23 @@ export default function InvoiceGenerator() {
               </div>
             )}
 
-            {settingsTab === "hotels" && (
+            {settingsTab === "clients" && (
               <div>
                 <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 12, gap: 8 }}>
-                  <Btn size="sm" variant="ghost" icon="refresh" onClick={() => setShowResetConfirm(true)}>
-                    Restore full 30-hotel roster
+                  <Btn size="sm" variant="ghost" icon="refresh" onClick={loadSampleClients}>
+                    Load sample clients
                   </Btn>
-                  <Btn size="sm" variant="secondary" icon="plus" onClick={addHotel}>Add hotel</Btn>
+                  <Btn size="sm" variant="secondary" icon="plus" onClick={addClient}>Add client</Btn>
                 </div>
-                {showResetConfirm && (
-                  <div
-                    style={{
-                      background: "#FDECEC",
-                      border: "1px solid rgba(179,38,30,0.3)",
-                      borderRadius: 10,
-                      padding: "10px 14px",
-                      marginBottom: 12,
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: 12,
-                      flexWrap: "wrap",
-                    }}
-                  >
-                    <span style={{ fontSize: 13, color: "#B3261E" }}>
-                      This replaces your current list with the full 30-hotel roster. Any edits to existing hotels will be lost.
-                    </span>
-                    <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>
-                      <Btn size="sm" variant="secondary" onClick={() => setShowResetConfirm(false)}>Cancel</Btn>
-                      <Btn size="sm" variant="danger" onClick={resetHotelsToDefault}>Yes, restore</Btn>
-                    </div>
-                  </div>
-                )}
                 <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) minmax(0,1.3fr) 36px", gap: 8, fontSize: 12, color: "var(--color-text-tertiary)", padding: "0 4px 6px" }}>
-                  <span>Hotel name</span>
+                  <span>Client name</span>
                   <span>Address</span>
                   <span></span>
                 </div>
                 <div style={{ maxHeight: 420, overflowY: "auto", paddingRight: 4 }}>
-                  {hotels.map((hotel, idx) => (
+                  {clients.map((client, idx) => (
                     <div
-                      key={hotel.id}
+                      key={client.id}
                       style={{
                         display: "grid",
                         gridTemplateColumns: "minmax(0,1fr) minmax(0,1.3fr) 36px",
@@ -1197,9 +1144,9 @@ export default function InvoiceGenerator() {
                         padding: "3px 4px",
                       }}
                     >
-                      <input value={hotel.name} onChange={(e) => updateHotel(hotel.id, "name", e.target.value)} placeholder="Hotel name" />
-                      <input value={hotel.address} onChange={(e) => updateHotel(hotel.id, "address", e.target.value)} placeholder="Street, City, State ZIP" />
-                      <IconBtn icon="trash" label="Remove hotel" variant="danger" onClick={() => removeHotel(hotel.id)} />
+                      <input value={client.name} onChange={(e) => updateClient(client.id, "name", e.target.value)} placeholder="Client name" />
+                      <input value={client.address} onChange={(e) => updateClient(client.id, "address", e.target.value)} placeholder="Street, City, State ZIP" />
+                      <IconBtn icon="trash" label="Remove client" variant="danger" onClick={() => removeClient(client.id)} />
                     </div>
                   ))}
                 </div>
@@ -1241,7 +1188,7 @@ export default function InvoiceGenerator() {
             {settingsTab === "backup" && (
               <div>
                 <p style={{ fontSize: 13.5, color: "var(--color-text-secondary)", marginTop: 0, lineHeight: 1.6 }}>
-                  Your business info, hotel roster, and service catalog are saved automatically as you work. But that data
+                  Your business info, client roster, and service catalog are saved automatically as you work. But that data
                   only lives in this conversation — if you start a new chat or something goes wrong, it won't carry over.
                   Download a backup file every so often (especially after editing your roster or prices) and keep it
                   somewhere safe, like email or a cloud drive folder.
@@ -1282,7 +1229,7 @@ export default function InvoiceGenerator() {
                 </div>
 
                 <p style={{ fontSize: 12, color: "var(--color-text-tertiary)", marginTop: 14 }}>
-                  Restoring a backup replaces your current business info, hotel roster, and services with whatever was
+                  Restoring a backup replaces your current business info, client roster, and services with whatever was
                   saved in that file. It does not affect this month's in-progress invoice batch.
                 </p>
               </div>
@@ -1311,8 +1258,8 @@ export default function InvoiceGenerator() {
           }}
         >
           <Btn variant="accent" icon="building-skyscraper" onClick={() => setPickerOpen((o) => !o)} style={{ width: "100%" }}>
-            Select hotels for this month's batch
-            {selectedHotelIds.length > 0 && (
+            Select clients for this month's batch
+            {selectedClientIds.length > 0 && (
               <span
                 style={{
                   marginLeft: 6,
@@ -1323,21 +1270,21 @@ export default function InvoiceGenerator() {
                   padding: "1px 8px",
                 }}
               >
-                {selectedHotelIds.length}
+                {selectedClientIds.length}
               </span>
             )}
           </Btn>
           {pickerOpen && (
-            <MultiHotelPicker
-              hotels={hotels}
-              selectedIds={selectedHotelIds}
-              onToggle={toggleHotelSelected}
+            <MultiClientPicker
+              clients={clients}
+              selectedIds={selectedClientIds}
+              onToggle={toggleClientSelected}
               onClose={() => setPickerOpen(false)}
             />
           )}
         </div>
 
-        {selectedHotelIds.length === 0 && (
+        {selectedClientIds.length === 0 && (
           <div
             style={{
               textAlign: "center",
@@ -1349,11 +1296,11 @@ export default function InvoiceGenerator() {
             }}
           >
             <span style={{ display: "block", marginBottom: 8 }}><Icon name="building-skyscraper" size={26} /></span>
-            No hotels selected yet. Use the button above to choose hotels for this month's batch.
+            No clients selected yet. Use the button above to choose clients for this month's batch.
           </div>
         )}
 
-        {selectedHotelIds.length > 1 && (
+        {selectedClientIds.length > 1 && (
           <div
             style={{
               display: "flex",
@@ -1367,7 +1314,7 @@ export default function InvoiceGenerator() {
             }}
           >
             <span style={{ fontSize: 13, color: C.navy, fontWeight: 500, whiteSpace: "nowrap" }}>
-              Add to all {selectedHotelIds.length} hotels:
+              Add to all {selectedClientIds.length} clients:
             </span>
             <Select
               defaultValue=""
@@ -1386,13 +1333,13 @@ export default function InvoiceGenerator() {
           </div>
         )}
 
-        {selectedHotelIds.map((hotelId) => {
-          const hotel = getHotel(hotelId);
-          if (!hotel) return null;
-          const lines = hotelLines[hotelId] || [];
+        {selectedClientIds.map((clientId) => {
+          const client = getClient(clientId);
+          if (!client) return null;
+          const lines = clientLines[clientId] || [];
           return (
             <div
-              key={hotelId}
+              key={clientId}
               style={{
                 background: "#fff",
                 border: `1px solid ${C.border}`,
@@ -1405,10 +1352,10 @@ export default function InvoiceGenerator() {
             >
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 10 }}>
                 <div>
-                  <p style={{ fontWeight: 500, fontSize: 15, margin: 0, color: C.navy }}>{hotel.name || "(unnamed hotel)"}</p>
-                  <p style={{ fontSize: 13, color: "var(--color-text-secondary)", margin: "2px 0 0" }}>{hotel.address}</p>
+                  <p style={{ fontWeight: 500, fontSize: 15, margin: 0, color: C.navy }}>{client.name || "(unnamed client)"}</p>
+                  <p style={{ fontSize: 13, color: "var(--color-text-secondary)", margin: "2px 0 0" }}>{client.address}</p>
                 </div>
-                <IconBtn icon="x" label="Remove from batch" variant="secondary" onClick={() => removeSelectedHotel(hotelId)} />
+                <IconBtn icon="x" label="Remove from batch" variant="secondary" onClick={() => removeSelectedClient(clientId)} />
               </div>
 
               {lines.length > 0 && (
@@ -1434,19 +1381,19 @@ export default function InvoiceGenerator() {
                         padding: "3px 4px",
                       }}
                     >
-                      <input value={line.description} onChange={(e) => updateHotelLine(hotelId, line.lineId, "description", e.target.value)} />
-                      <input type="number" min="0" step="1" value={line.quantity} onChange={(e) => updateHotelLine(hotelId, line.lineId, "quantity", e.target.value)} />
-                      <input type="number" min="0" step="0.01" value={line.amount} onChange={(e) => updateHotelLine(hotelId, line.lineId, "amount", e.target.value)} />
+                      <input value={line.description} onChange={(e) => updateClientLine(clientId, line.lineId, "description", e.target.value)} />
+                      <input type="number" min="0" step="1" value={line.quantity} onChange={(e) => updateClientLine(clientId, line.lineId, "quantity", e.target.value)} />
+                      <input type="number" min="0" step="0.01" value={line.amount} onChange={(e) => updateClientLine(clientId, line.lineId, "amount", e.target.value)} />
                       <div style={{ display: "flex", justifyContent: "center" }}>
                         <input
                           type="checkbox"
                           checked={!!line.taxed}
-                          onChange={(e) => updateHotelLine(hotelId, line.lineId, "taxed", e.target.checked)}
+                          onChange={(e) => updateClientLine(clientId, line.lineId, "taxed", e.target.checked)}
                           style={{ width: 16, height: 16, accentColor: C.brass, cursor: "pointer" }}
                           aria-label="Apply tax to this service"
                         />
                       </div>
-                      <IconBtn icon="x" label="Remove line" variant="danger" onClick={() => removeHotelLine(hotelId, line.lineId)} />
+                      <IconBtn icon="x" label="Remove line" variant="danger" onClick={() => removeClientLine(clientId, line.lineId)} />
                     </div>
                   ))}
                 </div>
@@ -1457,12 +1404,12 @@ export default function InvoiceGenerator() {
                   defaultValue=""
                   onChange={(e) => {
                     if (e.target.value) {
-                      addServiceToHotel(hotelId, e.target.value);
+                      addServiceToClient(clientId, e.target.value);
                       e.target.value = "";
                     }
                   }}
                 >
-                  <option value="">+ Add a service to just this hotel...</option>
+                  <option value="">+ Add a service to just this client...</option>
                   {services.map((s) => (
                     <option key={s.id} value={s.id}>{s.name || "(unnamed service)"} — ${money(s.defaultAmount)}</option>
                   ))}
@@ -1472,24 +1419,24 @@ export default function InvoiceGenerator() {
               <div style={{ marginTop: 10, paddingTop: 10, borderTop: `1px solid ${C.border}` }}>
                 <div style={{ display: "flex", justifyContent: "flex-end", gap: 6, fontSize: 13, color: "var(--color-text-secondary)" }}>
                   <span>Subtotal</span>
-                  <span style={{ minWidth: 80, textAlign: "right" }}>${money(hotelTotal(hotelId))}</span>
+                  <span style={{ minWidth: 80, textAlign: "right" }}>${money(clientTotal(clientId))}</span>
                 </div>
-                {hotelTaxTotal(hotelId) > 0 && (
+                {clientTaxTotal(clientId) > 0 && (
                   <div style={{ display: "flex", justifyContent: "flex-end", gap: 6, fontSize: 13, color: "var(--color-text-secondary)" }}>
                     <span>Tax ({business.taxRate}%)</span>
-                    <span style={{ minWidth: 80, textAlign: "right" }}>${money(hotelTaxTotal(hotelId))}</span>
+                    <span style={{ minWidth: 80, textAlign: "right" }}>${money(clientTaxTotal(clientId))}</span>
                   </div>
                 )}
                 <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "baseline", gap: 6, marginTop: 4 }}>
                   <span style={{ fontSize: 13, fontWeight: 500, color: "var(--color-text-secondary)" }}>Total</span>
-                  <span style={{ minWidth: 80, textAlign: "right", fontWeight: 600, fontSize: 16, color: C.navy }}>${money(hotelGrandTotal(hotelId))}</span>
+                  <span style={{ minWidth: 80, textAlign: "right", fontWeight: 600, fontSize: 16, color: C.navy }}>${money(clientGrandTotal(clientId))}</span>
                 </div>
               </div>
             </div>
           );
         })}
 
-        {selectedHotelIds.length > 0 && (
+        {selectedClientIds.length > 0 && (
           <Btn size="sm" variant="ghost" icon="x" onClick={clearMonthlySelections}>
             Clear this month's batch
           </Btn>
@@ -1503,7 +1450,7 @@ export default function InvoiceGenerator() {
       )}
 
       <p style={{ fontSize: 12.5, color: "var(--color-text-tertiary)", marginBottom: 10 }}>
-        If you select one hotel, you'll get a single PDF. If you select multiple hotels, all their invoices are bundled into one .zip file (so your browser only needs to allow one download, not several).
+        If you select one client, you'll get a single PDF. If you select multiple clients, all their invoices are bundled into one .zip file (so your browser only needs to allow one download, not several).
       </p>
 
       <div
@@ -1522,8 +1469,8 @@ export default function InvoiceGenerator() {
       >
         <div style={{ display: "flex", gap: 24 }}>
           <div>
-            <p style={{ margin: 0, fontSize: 11, color: C.brassLight, textTransform: "uppercase", letterSpacing: "0.04em" }}>Hotels selected</p>
-            <p style={{ margin: "2px 0 0", fontSize: 18, fontWeight: 500, color: "#fff" }}>{selectedHotelIds.length}</p>
+            <p style={{ margin: 0, fontSize: 11, color: C.brassLight, textTransform: "uppercase", letterSpacing: "0.04em" }}>Clients selected</p>
+            <p style={{ margin: "2px 0 0", fontSize: 18, fontWeight: 500, color: "#fff" }}>{selectedClientIds.length}</p>
           </div>
           <div>
             <p style={{ margin: 0, fontSize: 11, color: C.brassLight, textTransform: "uppercase", letterSpacing: "0.04em" }}>Batch total</p>

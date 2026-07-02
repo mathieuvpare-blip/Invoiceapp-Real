@@ -12,9 +12,9 @@ const SAMPLE_CLIENTS = [
   { id: uid(), name: "Initech LLC", address: "789 Elm St, Denver, CO 80202" },
 ];
 
-const DEFAULT_SERVICES = [
-  { id: uid(), name: "GBP management", defaultAmount: 150 },
-  { id: uid(), name: "AI chat widget", defaultAmount: 100 },
+const SAMPLE_SERVICES = [
+  { id: uid(), name: "Consulting", defaultAmount: 150 },
+  { id: uid(), name: "Design work", defaultAmount: 100 },
   { id: uid(), name: "Monthly maintenance", defaultAmount: 75 },
 ];
 
@@ -671,7 +671,7 @@ export default function InvoiceGenerator() {
   const [backupMessage, setBackupMessage] = useState(null);
 
   const [clients, setClients] = useState([]);
-  const [services, setServices] = useState(DEFAULT_SERVICES);
+  const [services, setServices] = useState([]);
 
   const [selectedClientIds, setSelectedClientIds] = useState([]);
   const [clientLines, setClientLines] = useState({});
@@ -802,6 +802,9 @@ export default function InvoiceGenerator() {
 
   function addService() {
     setServices((ss) => [...ss, { id: uid(), name: "", defaultAmount: 0 }]);
+  }
+  function loadSampleServices() {
+    setServices((ss) => [...ss, ...SAMPLE_SERVICES.map((s) => ({ ...s, id: uid() }))]);
   }
   function updateService(id, field, value) {
     setServices((ss) => ss.map((s) => (s.id === id ? { ...s, [field]: value } : s)));
@@ -990,10 +993,12 @@ export default function InvoiceGenerator() {
         }}
       >
         <div>
-          <p style={{ margin: 0, fontSize: 11, letterSpacing: "0.06em", color: C.brassLight, textTransform: "uppercase" }}>
-            {business.name || "Invoice Generator"}
-          </p>
-          <h1 style={{ margin: "4px 0 0", color: "#fff", fontWeight: 500 }}>Invoice generator</h1>
+          {business.name && (
+            <p style={{ margin: 0, fontSize: 11, letterSpacing: "0.06em", color: C.brassLight, textTransform: "uppercase" }}>
+              {business.name}
+            </p>
+          )}
+          <h1 style={{ margin: business.name ? "4px 0 0" : 0, color: "#fff", fontWeight: 500 }}>Invoice generator</h1>
         </div>
         <span style={{ fontSize: 12, color: C.brassLight, minHeight: 16 }}>
           {saving ? "Saving..." : savedNote}
@@ -1155,7 +1160,10 @@ export default function InvoiceGenerator() {
 
             {settingsTab === "services" && (
               <div>
-                <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 12 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 12, gap: 8 }}>
+                  <Btn size="sm" variant="ghost" icon="refresh" onClick={loadSampleServices}>
+                    Load sample services
+                  </Btn>
                   <Btn size="sm" variant="secondary" icon="plus" onClick={addService}>Add service</Btn>
                 </div>
                 <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) 140px 36px", gap: 8, fontSize: 12, color: "var(--color-text-tertiary)", padding: "0 4px 6px" }}>
@@ -1177,7 +1185,7 @@ export default function InvoiceGenerator() {
                       padding: "3px 4px",
                     }}
                   >
-                    <input value={service.name} onChange={(e) => updateService(service.id, "name", e.target.value)} placeholder="e.g. GBP management" />
+                    <input value={service.name} onChange={(e) => updateService(service.id, "name", e.target.value)} placeholder="e.g. Consulting" />
                     <input type="number" min="0" step="0.01" value={service.defaultAmount} onChange={(e) => updateService(service.id, "defaultAmount", e.target.value)} />
                     <IconBtn icon="trash" label="Remove service" variant="danger" onClick={() => removeService(service.id)} />
                   </div>

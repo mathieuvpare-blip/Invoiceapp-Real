@@ -1,22 +1,11 @@
 import React, { useState, useEffect, useRef } from "react";
 
 const STORAGE_KEY = "noble-house-invoice-app";
+const DRAFT_STORAGE_KEY = "noble-house-invoice-app-draft";
 
 function uid() {
   return crypto.randomUUID();
 }
-
-const SAMPLE_CLIENTS = [
-  { id: uid(), name: "Acme Corp", address: "123 Main St, Springfield, IL 62701" },
-  { id: uid(), name: "Globex Industries", address: "456 Market Ave, Austin, TX 78701" },
-  { id: uid(), name: "Initech LLC", address: "789 Elm St, Denver, CO 80202" },
-];
-
-const SAMPLE_SERVICES = [
-  { id: uid(), name: "Consulting", defaultAmount: 150 },
-  { id: uid(), name: "Design work", defaultAmount: 100 },
-  { id: uid(), name: "Monthly maintenance", defaultAmount: 75 },
-];
 
 function money(n) {
   const num = Number(n) || 0;
@@ -25,6 +14,218 @@ function money(n) {
 
 function lineTotal(line) {
   return (Number(line.quantity) || 0) * (Number(line.amount) || 0);
+}
+
+// Groups invoice history records by calendar month (based on invoiceDate), most recent
+// month first, with invoices within each month sorted by invoice number ascending.
+function groupInvoicesByMonth(history) {
+  const map = new Map();
+  history.forEach((inv) => {
+    const d = new Date(inv.invoiceDate + "T00:00:00");
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+    const label = d.toLocaleDateString(undefined, { year: "numeric", month: "long" });
+    if (!map.has(key)) map.set(key, { key, label, invoices: [] });
+    map.get(key).invoices.push(inv);
+  });
+  const groups = Array.from(map.values());
+  groups.sort((a, b) => (a.key < b.key ? 1 : -1));
+  groups.forEach((g) => g.invoices.sort((a, b) => (Number(a.invoiceNumber) || 0) - (Number(b.invoiceNumber) || 0)));
+  return groups;
+}
+
+// ---------- Minimal, dependency-free CSV parser ----------
+// Handles quoted fields (with embedded commas/newlines/escaped "" quotes) and both
+// CRLF and LF line endings. Returns raw string rows keyed by lowercased header names.
+
+function parseCsv(text) {
+  const rows = [];
+  let row = [];
+  let field = "";
+  let inQuotes = false;
+  let i = 0;
+  const len = text.length;
+
+  function pushField() {
+    row.push(field);
+    field = "";
+  }
+  function pushRow() {
+    pushField();
+    rows.push(row);
+    row = [];
+  }
+
+  while (i < len) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          field += '"';
+          i += 2;
+        } else {
+          inQuotes = false;
+          i += 1;
+        }
+      } else {
+        field += ch;
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inQuotes = true;
+      i += 1;
+    } else if (ch === ",") {
+      pushField();
+      i += 1;
+    } else if (ch === "\r") {
+      i += 1;
+    } else if (ch === "\n") {
+      pushRow();
+      i += 1;
+    } else {
+      field += ch;
+      i += 1;
+    }
+  }
+  if (field.length > 0 || row.length > 0) pushRow();
+
+  const nonEmptyRows = rows.filter((r) => r.some((c) => c.trim() !== ""));
+  if (nonEmptyRows.length === 0) {
+    throw new Error("That file doesn't have any data in it.");
+  }
+
+  const headers = nonEmptyRows[0].map((h) => h.trim().toLowerCase());
+  const dataRows = nonEmptyRows.slice(1).map((r) => {
+    const obj = {};
+    headers.forEach((h, idx) => {
+      obj[h] = (r[idx] || "").trim();
+    });
+    return obj;
+  });
+
+  return { headers, rows: dataRows };
+}
+
+// Reads the first sheet of an Excel workbook into the same { headers, rows } shape that
+// parseCsv produces, so downstream validation/mapping code doesn't care which format the
+// file was. Numbers and formulas are read as their computed values, then stringified.
+// The xlsx library is dynamically imported here so its (fairly large) bundle is only
+// fetched when someone actually uploads an Excel file, not on every page load.
+async function parseXlsx(arrayBuffer) {
+  const XLSX = await import("xlsx");
+  let workbook;
+  try {
+    workbook = XLSX.read(arrayBuffer, { type: "array" });
+  } catch (err) {
+    throw new Error("Couldn't read that Excel file. Make sure it's a valid .xlsx file.");
+  }
+  const firstSheetName = workbook.SheetNames[0];
+  if (!firstSheetName) {
+    throw new Error("That Excel file doesn't have any sheets in it.");
+  }
+  const sheet = workbook.Sheets[firstSheetName];
+  const raw = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "" });
+
+  const nonEmptyRows = raw.filter((r) => Array.isArray(r) && r.some((c) => String(c).trim() !== ""));
+  if (nonEmptyRows.length === 0) {
+    throw new Error("That file doesn't have any data in it.");
+  }
+
+  const headers = nonEmptyRows[0].map((h) => String(h).trim().toLowerCase());
+  const dataRows = nonEmptyRows.slice(1).map((r) => {
+    const obj = {};
+    headers.forEach((h, idx) => {
+      const cell = r[idx];
+      obj[h] = cell == null ? "" : String(cell).trim();
+    });
+    return obj;
+  });
+
+  return { headers, rows: dataRows };
+}
+
+// Detects whether an uploaded file is CSV or Excel (by extension, falling back to MIME
+// type), and reads it into the shared { headers, rows } shape either way.
+function detectFileFormat(file) {
+  const name = (file.name || "").toLowerCase();
+  if (name.endsWith(".xlsx") || name.endsWith(".xls")) return "excel";
+  if (name.endsWith(".csv")) return "csv";
+  if (file.type && file.type.includes("spreadsheet")) return "excel";
+  return "csv";
+}
+
+function readImportFile(file) {
+  return new Promise((resolve, reject) => {
+    const format = detectFileFormat(file);
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Couldn't read that file."));
+    if (format === "excel") {
+      reader.onload = () => {
+        parseXlsx(reader.result).then(resolve, reject);
+      };
+      reader.readAsArrayBuffer(file);
+    } else {
+      reader.onload = () => {
+        try {
+          resolve(parseCsv(String(reader.result)));
+        } catch (err) {
+          reject(err);
+        }
+      };
+      reader.readAsText(file);
+    }
+  });
+}
+
+// Validates that a parsed { headers, rows } result has the required columns, throwing a
+// clear error if the file is malformed or missing something so callers can show it inline
+// instead of crashing.
+function validateRequiredColumns(headers, requiredColumns) {
+  const missing = requiredColumns.filter((c) => !headers.includes(c));
+  if (missing.length > 0) {
+    throw new Error(`This file is missing the required column${missing.length > 1 ? "s" : ""}: ${missing.join(", ")}.`);
+  }
+}
+
+function mapClientRows({ headers, rows }) {
+  validateRequiredColumns(headers, ["name", "address"]);
+  const parsed = rows
+    .map((r) => ({ name: (r.name || "").trim(), address: (r.address || "").trim(), email: (r.email || "").trim() }))
+    .filter((r) => r.name);
+  if (parsed.length === 0) {
+    throw new Error("No rows with a name were found in that file.");
+  }
+  return parsed;
+}
+
+function mapServiceRows({ headers, rows }) {
+  validateRequiredColumns(headers, ["name", "description", "price"]);
+  const parsed = rows
+    .map((r) => ({
+      name: (r.name || "").trim(),
+      description: (r.description || "").trim(),
+      defaultAmount: Number(r.price) || 0,
+    }))
+    .filter((r) => r.name);
+  if (parsed.length === 0) {
+    throw new Error("No rows with a name were found in that file.");
+  }
+  return parsed;
+}
+
+// Splits imported rows into duplicates (name matches an existing entry, case-insensitive)
+// and brand-new rows, so the caller can ask how to handle the duplicates before importing.
+function detectImportDuplicates(importedRows, existingList) {
+  const existingKeys = new Set(existingList.map((item) => item.name.trim().toLowerCase()));
+  const duplicates = [];
+  const newRows = [];
+  importedRows.forEach((row) => {
+    const key = row.name.trim().toLowerCase();
+    if (key && existingKeys.has(key)) duplicates.push(row);
+    else newRows.push(row);
+  });
+  return { newRows, duplicates };
 }
 
 const C = {
@@ -276,6 +477,11 @@ function MultiClientPicker({ clients, selectedIds, onToggle, onAddAll, onClose }
           style={{ width: "100%", border: `1px solid ${C.border}`, borderRadius: 7, padding: "8px 10px", fontSize: 14 }}
         />
       </div>
+      <div style={{ padding: "8px 10px", borderBottom: `1px solid ${C.border}` }}>
+        <Btn size="sm" variant="ghost" onClick={onAddAll} style={{ width: "100%" }} disabled={clients.length === 0}>
+          Select all clients
+        </Btn>
+      </div>
       <div style={{ maxHeight: 280, overflowY: "auto" }}>
         {filtered.length === 0 && (
           <p style={{ padding: "14px 16px", fontSize: 13, color: "var(--color-text-tertiary)", margin: 0 }}>No clients match.</p>
@@ -307,6 +513,120 @@ function MultiClientPicker({ clients, selectedIds, onToggle, onAddAll, onClose }
         </span>
         <Btn size="sm" variant="navy" onClick={onClose}>Done</Btn>
       </div>
+    </div>
+  );
+}
+
+// Multi-select checklist popover for adding several services to a client at once.
+// Filters by "starts with" on the service name, and asks for confirmation before
+// re-adding a service that's already on this client's invoice.
+function MultiServicePicker({ services, existingServiceIds, onAdd, onClose }) {
+  const [query, setQuery] = useState("");
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [confirming, setConfirming] = useState(false);
+  const ref = useRef(null);
+
+  useEffect(() => {
+    function handleClick(e) {
+      if (ref.current && !ref.current.contains(e.target)) onClose();
+    }
+    document.addEventListener("mousedown", handleClick);
+    return () => document.removeEventListener("mousedown", handleClick);
+  }, [onClose]);
+
+  const filtered = services.filter((s) => (s.name || "").toLowerCase().startsWith(query.toLowerCase()));
+
+  function toggle(id) {
+    setSelectedIds((ids) => (ids.includes(id) ? ids.filter((i) => i !== id) : [...ids, id]));
+  }
+
+  function handleAddClick() {
+    if (selectedIds.length === 0) return;
+    const hasDuplicate = selectedIds.some((id) => existingServiceIds.includes(id));
+    if (hasDuplicate && !confirming) {
+      setConfirming(true);
+      return;
+    }
+    onAdd(selectedIds);
+    setSelectedIds([]);
+    setConfirming(false);
+    onClose();
+  }
+
+  return (
+    <div
+      ref={ref}
+      style={{
+        position: "absolute",
+        top: "calc(100% + 8px)",
+        left: 0,
+        right: 0,
+        background: "#fff",
+        border: `1px solid ${C.border}`,
+        borderRadius: 10,
+        boxShadow: "0 8px 24px rgba(16,27,44,0.16)",
+        zIndex: 20,
+        overflow: "hidden",
+      }}
+    >
+      {confirming ? (
+        <div style={{ padding: 16 }}>
+          <p style={{ margin: "0 0 12px", fontSize: 13.5, color: C.navy }}>
+            Are you sure you want to add this service again?
+          </p>
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+            <Btn size="sm" variant="secondary" onClick={() => setConfirming(false)}>Cancel</Btn>
+            <Btn size="sm" variant="danger" onClick={handleAddClick}>Confirm</Btn>
+          </div>
+        </div>
+      ) : (
+        <>
+          <div style={{ padding: 10, borderBottom: `1px solid ${C.border}` }}>
+            <input
+              autoFocus
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search services..."
+              style={{ width: "100%", border: `1px solid ${C.border}`, borderRadius: 7, padding: "8px 10px", fontSize: 14 }}
+            />
+          </div>
+          <div style={{ maxHeight: 280, overflowY: "auto" }}>
+            {filtered.length === 0 && (
+              <p style={{ padding: "14px 16px", fontSize: 13, color: "var(--color-text-tertiary)", margin: 0 }}>No services match.</p>
+            )}
+            {filtered.map((s) => {
+              const checked = selectedIds.includes(s.id);
+              const alreadyAdded = existingServiceIds.includes(s.id);
+              return (
+                <label
+                  key={s.id}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 10,
+                    padding: "9px 14px",
+                    cursor: "pointer",
+                    fontSize: 14,
+                    background: checked ? "rgba(184,137,60,0.08)" : "transparent",
+                  }}
+                >
+                  <input type="checkbox" checked={checked} onChange={() => toggle(s.id)} style={{ width: 16, height: 16, accentColor: C.brass }} />
+                  <span style={{ color: C.navy }}>
+                    {s.name || "(unnamed service)"} — ${money(s.defaultAmount)}
+                    {alreadyAdded && <span style={{ color: "var(--color-text-tertiary)" }}> (already added)</span>}
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+          <div style={{ display: "flex", justifyContent: "space-between", padding: 10, borderTop: `1px solid ${C.border}`, background: C.cream }}>
+            <span style={{ fontSize: 12, color: "var(--color-text-secondary)", alignSelf: "center" }}>
+              {selectedIds.length} selected
+            </span>
+            <Btn size="sm" variant="navy" onClick={handleAddClick} disabled={selectedIds.length === 0}>Add selected</Btn>
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -519,7 +839,7 @@ function buildZipBlob(files) {
   return new Blob(allParts, { type: "application/zip" });
 }
 
-function buildInvoicePdfBlob(business, client, lines, invoiceNumber, invoiceDateStr) {
+function buildInvoicePdfBlob(business, client, lines, invoiceNumber, invoiceDateStr, notes) {
   const pdf = createSimplePdf();
   const margin = 56;
   const navy = [27, 42, 65];
@@ -554,7 +874,7 @@ function buildInvoicePdfBlob(business, client, lines, invoiceNumber, invoiceDate
 
   // ---- Billed to (left) + Invoice details (right) ----
   const billToTop = y;
-  pdf.text("BILLED TO", margin, y, { size: 9, bold: true, color: lightGray });
+  pdf.text("BILL TO", margin, y, { size: 9, bold: true, color: lightGray });
   y += 15;
   pdf.text(client.name || "Client name", margin, y, { size: 12, bold: true, color: navy });
   y += 14;
@@ -581,28 +901,43 @@ function buildInvoicePdfBlob(business, client, lines, invoiceNumber, invoiceDate
   const tableX = margin;
   const tableW = pdf.PAGE_W - margin * 2;
   const priceColX = pdf.PAGE_W - margin - 8;
-  const descMaxWidth = tableW - 110;
+  const numColW = 22;
+  const serviceColW = 160;
+  const priceColW = 70;
+  const descColW = tableW - numColW - serviceColW - priceColW;
+  const numColX = tableX;
+  const serviceColX = tableX + numColW;
+  const descColX = serviceColX + serviceColW;
+  const serviceMaxWidth = serviceColW - 16;
+  const descMaxWidth = descColW - 16;
 
   pdf.rect(tableX, y, tableW, 22, { color: navy });
-  pdf.text("SERVICE", tableX + 8, y + 15, { size: 9.5, bold: true, color: [255, 255, 255] });
+  pdf.text("#", numColX + 8, y + 15, { size: 9.5, bold: true, color: [255, 255, 255] });
+  pdf.text("SERVICE", serviceColX + 8, y + 15, { size: 9.5, bold: true, color: [255, 255, 255] });
+  pdf.text("DESCRIPTION", descColX + 8, y + 15, { size: 9.5, bold: true, color: [255, 255, 255] });
   pdf.text("PRICE", priceColX, y + 15, { size: 9.5, bold: true, align: "right", color: [255, 255, 255] });
   y += 22;
 
-  const rows = lines.length ? lines : [{ description: "(no services selected)", quantity: 1, amount: 0 }];
+  const rows = lines.length ? lines : [{ description: "(no services selected)", serviceDescription: "", quantity: 1, amount: 0 }];
   const taxRate = (Number(business.taxRate) || 0) / 100;
   rows.forEach((line, idx) => {
     const qty = Number(line.quantity) || 1;
     const baseDesc = line.description || "(unnamed service)";
     let desc = qty > 1 ? `${baseDesc} (x${qty})` : baseDesc;
     if (line.taxed) desc += "  *";
-    const wrapped = pdf.wrapText(desc, descMaxWidth, 9.5, false);
-    const rowH = Math.max(22, wrapped.length * 12 + 8);
+    const wrapped = pdf.wrapText(desc, serviceMaxWidth, 9.5, false);
+    const descWrapped = pdf.wrapText(line.serviceDescription || "", descMaxWidth, 8.5, false);
+    const rowH = Math.max(22, Math.max(wrapped.length, descWrapped.length) * 12 + 8);
 
     if (idx % 2 === 1) {
       pdf.rect(tableX, y, tableW, rowH, { color: [250, 247, 241] });
     }
+    pdf.text(String(idx + 1), numColX + 8, y + 15, { size: 9.5, color: darkText });
     wrapped.forEach((ln, lidx) => {
-      pdf.text(ln, tableX + 8, y + 15 + lidx * 12, { size: 9.5, color: darkText });
+      pdf.text(ln, serviceColX + 8, y + 15 + lidx * 12, { size: 9.5, color: darkText });
+    });
+    descWrapped.forEach((ln, lidx) => {
+      pdf.text(ln, descColX + 8, y + 15 + lidx * 12, { size: 8.5, color: gray });
     });
     const amount = lineTotal(line);
     pdf.text(`$${money(amount)}`, priceColX, y + 15, { size: 9.5, align: "right", color: darkText });
@@ -642,6 +977,32 @@ function buildInvoicePdfBlob(business, client, lines, invoiceNumber, invoiceDate
   }
   if (business.paymentTerms) {
     pdf.text(business.paymentTerms, margin, y, { size: 9, color: lightGray });
+    y += 14;
+  }
+
+  if (notes && notes.trim()) {
+    // Bottom-align this section: lay out all its lines first to measure the block's
+    // height, then position it flush with the bottom margin instead of right after
+    // the content above (falling back to right after the content if the notes are
+    // long enough that bottom-aligning would overlap it).
+    const wrappedParagraphs = notes.trim().split("\n").map((paragraph) => pdf.wrapText(paragraph, pdf.PAGE_W - margin * 2, 9.5, false));
+    const totalLines = wrappedParagraphs.reduce((sum, w) => sum + w.length, 0);
+
+    const bottomMarginY = pdf.PAGE_H - margin;
+    const firstLineY = bottomMarginY - (totalLines - 1) * 13;
+    const headingY = firstLineY - 16;
+    let dividerY = headingY - 20;
+    dividerY = Math.max(dividerY, y + 12);
+
+    pdf.line(margin, dividerY, pdf.PAGE_W - margin, dividerY, { width: 1, color: [220, 220, 220] });
+    pdf.text("Notes to customer:", margin, dividerY + 20, { size: 11, bold: true, color: navy });
+    let ly = dividerY + 20 + 16;
+    wrappedParagraphs.forEach((wrapped) => {
+      wrapped.forEach((ln) => {
+        pdf.text(ln, margin, ly, { size: 9.5, color: darkText });
+        ly += 13;
+      });
+    });
   }
 
   const pdfString = pdf.build();
@@ -654,6 +1015,7 @@ export default function InvoiceGenerator() {
   const [showSettings, setShowSettings] = useState(false);
   const [settingsTab, setSettingsTab] = useState("business");
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [servicePickerFor, setServicePickerFor] = useState(null);
 
   const [business, setBusiness] = useState({
     name: "",
@@ -672,16 +1034,31 @@ export default function InvoiceGenerator() {
 
   const [clients, setClients] = useState([]);
   const [services, setServices] = useState([]);
+  const [clientImportMessage, setClientImportMessage] = useState(null);
+  const [pendingClientImport, setPendingClientImport] = useState(null);
+  const [serviceImportMessage, setServiceImportMessage] = useState(null);
+  const [pendingServiceImport, setPendingServiceImport] = useState(null);
 
   const [selectedClientIds, setSelectedClientIds] = useState([]);
   const [clientLines, setClientLines] = useState({});
+  const [clientNotes, setClientNotes] = useState({});
+  const [removeConfirmFor, setRemoveConfirmFor] = useState(null);
+  const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
   const [invoiceDate, setInvoiceDate] = useState(() => new Date().toISOString().slice(0, 10));
+
+  const [invoiceHistory, setInvoiceHistory] = useState([]);
+  const [selectedHistoryIds, setSelectedHistoryIds] = useState([]);
+  const [pendingReuse, setPendingReuse] = useState(null);
+  const [expandedMonths, setExpandedMonths] = useState({});
 
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState("");
   const fileInputRef = useRef(null);
   const importInputRef = useRef(null);
+  const clientCsvInputRef = useRef(null);
+  const serviceCsvInputRef = useRef(null);
   const saveTimeout = useRef(null);
+  const draftSaveTimeout = useRef(null);
 
   useEffect(() => {
     (async () => {
@@ -692,6 +1069,15 @@ export default function InvoiceGenerator() {
           if (parsed.business) setBusiness((b) => ({ ...b, ...parsed.business }));
           if (parsed.clients && parsed.clients.length) setClients(parsed.clients);
           if (parsed.services && parsed.services.length) setServices(parsed.services);
+          if (parsed.invoiceHistory && parsed.invoiceHistory.length) setInvoiceHistory(parsed.invoiceHistory);
+        }
+        const draftValue = localStorage.getItem(DRAFT_STORAGE_KEY);
+        if (draftValue) {
+          const draft = JSON.parse(draftValue);
+          if (draft.selectedClientIds && draft.selectedClientIds.length) setSelectedClientIds(draft.selectedClientIds);
+          if (draft.clientLines) setClientLines(draft.clientLines);
+          if (draft.clientNotes) setClientNotes(draft.clientNotes);
+          if (draft.invoiceDate) setInvoiceDate(draft.invoiceDate);
         }
       } catch (e) {
         // no saved data yet
@@ -707,7 +1093,7 @@ export default function InvoiceGenerator() {
     if (saveTimeout.current) clearTimeout(saveTimeout.current);
     saveTimeout.current = setTimeout(async () => {
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify({ business, clients, services }));
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({ business, clients, services, invoiceHistory }));
         setSavedNote("Saved");
         setTimeout(() => setSavedNote(""), 1500);
       } catch (e) {
@@ -717,7 +1103,41 @@ export default function InvoiceGenerator() {
       }
     }, 600);
     return () => clearTimeout(saveTimeout.current);
-  }, [business, clients, services, loaded]);
+  }, [business, clients, services, invoiceHistory, loaded]);
+
+  // Auto-saves the in-progress invoice batch (selected clients, their line items, and notes)
+  // so it survives a closed tab or reload. Cleared once those invoices are actually
+  // generated (see generateAll), since at that point the work is complete and in history.
+  useEffect(() => {
+    if (!loaded) return;
+    setSaving(true);
+    if (draftSaveTimeout.current) clearTimeout(draftSaveTimeout.current);
+    draftSaveTimeout.current = setTimeout(async () => {
+      try {
+        if (selectedClientIds.length > 0) {
+          const relevantLines = {};
+          const relevantNotes = {};
+          selectedClientIds.forEach((id) => {
+            if (clientLines[id]) relevantLines[id] = clientLines[id];
+            if (clientNotes[id]) relevantNotes[id] = clientNotes[id];
+          });
+          localStorage.setItem(
+            DRAFT_STORAGE_KEY,
+            JSON.stringify({ selectedClientIds, clientLines: relevantLines, clientNotes: relevantNotes, invoiceDate })
+          );
+        } else {
+          localStorage.removeItem(DRAFT_STORAGE_KEY);
+        }
+        setSavedNote("Saved");
+        setTimeout(() => setSavedNote(""), 1500);
+      } catch (e) {
+        // ignore transient save errors
+      } finally {
+        setSaving(false);
+      }
+    }, 600);
+    return () => clearTimeout(draftSaveTimeout.current);
+  }, [selectedClientIds, clientLines, clientNotes, invoiceDate, loaded]);
 
   function updateBusiness(field, value) {
     setBusiness((b) => ({ ...b, [field]: value }));
@@ -784,9 +1204,6 @@ export default function InvoiceGenerator() {
   function addClient() {
     setClients((hs) => [...hs, { id: uid(), name: "", address: "" }]);
   }
-  function loadSampleClients() {
-    setClients((hs) => [...hs, ...SAMPLE_CLIENTS.map((c) => ({ ...c, id: uid() }))]);
-  }
   function updateClient(id, field, value) {
     setClients((hs) => hs.map((h) => (h.id === id ? { ...h, [field]: value } : h)));
   }
@@ -798,19 +1215,113 @@ export default function InvoiceGenerator() {
       delete copy[id];
       return copy;
     });
+    setClientNotes((notes) => {
+      const copy = { ...notes };
+      delete copy[id];
+      return copy;
+    });
+  }
+
+  function applyClientImport(newRows, duplicateRows, mode) {
+    setClients((cs) => {
+      let updated = cs;
+      if (mode === "replace" && duplicateRows.length > 0) {
+        updated = updated.map((c) => {
+          const match = duplicateRows.find((row) => row.name.trim().toLowerCase() === c.name.trim().toLowerCase());
+          return match ? { ...c, name: match.name, address: match.address, email: match.email } : c;
+        });
+      }
+      return [...updated, ...newRows.map((row) => ({ id: uid(), ...row }))];
+    });
+  }
+
+  async function handleClientCsvFile(e) {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    setClientImportMessage(null);
+    setPendingClientImport(null);
+    e.target.value = "";
+    try {
+      const parsedFile = await readImportFile(file);
+      const imported = mapClientRows(parsedFile);
+      const { newRows, duplicates } = detectImportDuplicates(imported, clients);
+      if (duplicates.length > 0) {
+        setPendingClientImport({ newRows, duplicates });
+      } else {
+        applyClientImport(newRows, [], "skip");
+        setClientImportMessage({ type: "success", text: `Imported ${newRows.length} client${newRows.length === 1 ? "" : "s"}.` });
+      }
+    } catch (err) {
+      setClientImportMessage({ type: "error", text: err && err.message ? err.message : "Couldn't read that file. Make sure it's a valid CSV or Excel file." });
+    }
+  }
+
+  function resolveClientImportDuplicates(mode) {
+    if (!pendingClientImport) return;
+    if (mode !== "cancel") {
+      applyClientImport(pendingClientImport.newRows, pendingClientImport.duplicates, mode);
+      setClientImportMessage({
+        type: "success",
+        text: `Imported ${pendingClientImport.newRows.length} new client${pendingClientImport.newRows.length === 1 ? "" : "s"}; ${mode === "replace" ? "replaced" : "skipped"} ${pendingClientImport.duplicates.length} duplicate${pendingClientImport.duplicates.length === 1 ? "" : "s"}.`,
+      });
+    }
+    setPendingClientImport(null);
   }
 
   function addService() {
-    setServices((ss) => [...ss, { id: uid(), name: "", defaultAmount: 0 }]);
-  }
-  function loadSampleServices() {
-    setServices((ss) => [...ss, ...SAMPLE_SERVICES.map((s) => ({ ...s, id: uid() }))]);
+    setServices((ss) => [...ss, { id: uid(), name: "", description: "", defaultAmount: 0 }]);
   }
   function updateService(id, field, value) {
     setServices((ss) => ss.map((s) => (s.id === id ? { ...s, [field]: value } : s)));
   }
   function removeService(id) {
     setServices((ss) => ss.filter((s) => s.id !== id));
+  }
+
+  function applyServiceImport(newRows, duplicateRows, mode) {
+    setServices((ss) => {
+      let updated = ss;
+      if (mode === "replace" && duplicateRows.length > 0) {
+        updated = updated.map((s) => {
+          const match = duplicateRows.find((row) => row.name.trim().toLowerCase() === s.name.trim().toLowerCase());
+          return match ? { ...s, name: match.name, description: match.description, defaultAmount: match.defaultAmount } : s;
+        });
+      }
+      return [...updated, ...newRows.map((row) => ({ id: uid(), ...row }))];
+    });
+  }
+
+  async function handleServiceCsvFile(e) {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    setServiceImportMessage(null);
+    setPendingServiceImport(null);
+    e.target.value = "";
+    try {
+      const parsedFile = await readImportFile(file);
+      const imported = mapServiceRows(parsedFile);
+      const { newRows, duplicates } = detectImportDuplicates(imported, services);
+      if (duplicates.length > 0) {
+        setPendingServiceImport({ newRows, duplicates });
+      } else {
+        applyServiceImport(newRows, [], "skip");
+        setServiceImportMessage({ type: "success", text: `Imported ${newRows.length} service${newRows.length === 1 ? "" : "s"}.` });
+      }
+    } catch (err) {
+      setServiceImportMessage({ type: "error", text: err && err.message ? err.message : "Couldn't read that file. Make sure it's a valid CSV or Excel file." });
+    }
+  }
+
+  function resolveServiceImportDuplicates(mode) {
+    if (!pendingServiceImport) return;
+    if (mode !== "cancel") {
+      applyServiceImport(pendingServiceImport.newRows, pendingServiceImport.duplicates, mode);
+      setServiceImportMessage({
+        type: "success",
+        text: `Imported ${pendingServiceImport.newRows.length} new service${pendingServiceImport.newRows.length === 1 ? "" : "s"}; ${mode === "replace" ? "replaced" : "skipped"} ${pendingServiceImport.duplicates.length} duplicate${pendingServiceImport.duplicates.length === 1 ? "" : "s"}.`,
+      });
+    }
+    setPendingServiceImport(null);
   }
 
   function toggleClientSelected(id) {
@@ -823,29 +1334,36 @@ export default function InvoiceGenerator() {
     });
   }
 
+  function selectAllClients() {
+    setSelectedClientIds(clients.map((c) => c.id));
+    setClientLines((lines) => {
+      const updated = { ...lines };
+      clients.forEach((c) => {
+        if (!updated[c.id]) updated[c.id] = [];
+      });
+      return updated;
+    });
+  }
+
   function removeSelectedClient(id) {
     setSelectedClientIds((ids) => ids.filter((i) => i !== id));
   }
 
-  function addServiceToClient(clientId, serviceId) {
-    const service = services.find((s) => s.id === serviceId);
-    if (!service) return;
+  function addServicesToClient(clientId, serviceIds) {
+    const toAdd = serviceIds.map((id) => services.find((s) => s.id === id)).filter(Boolean);
+    if (toAdd.length === 0) return;
     setClientLines((lines) => {
       const current = lines[clientId] || [];
-      return {
-        ...lines,
-        [clientId]: [
-          ...current,
-          {
-            lineId: uid(),
-            serviceId: service.id,
-            description: service.name,
-            quantity: 1,
-            amount: Number(service.defaultAmount) || 0,
-            taxed: false,
-          },
-        ],
-      };
+      const newLines = toAdd.map((service) => ({
+        lineId: uid(),
+        serviceId: service.id,
+        description: service.name,
+        serviceDescription: service.description || "",
+        quantity: 1,
+        amount: Number(service.defaultAmount) || 0,
+        taxed: false,
+      }));
+      return { ...lines, [clientId]: [...current, ...newLines] };
     });
   }
 
@@ -862,6 +1380,7 @@ export default function InvoiceGenerator() {
             lineId: uid(),
             serviceId: service.id,
             description: service.name,
+            serviceDescription: service.description || "",
             quantity: 1,
             amount: Number(service.defaultAmount) || 0,
             taxed: false,
@@ -888,6 +1407,10 @@ export default function InvoiceGenerator() {
     }));
   }
 
+  function updateClientNote(clientId, value) {
+    setClientNotes((notes) => ({ ...notes, [clientId]: value }));
+  }
+
   function clientTotal(clientId) {
     return (clientLines[clientId] || []).reduce((sum, ln) => sum + lineTotal(ln), 0);
   }
@@ -907,6 +1430,17 @@ export default function InvoiceGenerator() {
 
   const batchTotal = selectedClientIds.reduce((sum, id) => sum + clientGrandTotal(id), 0);
 
+  // Previews which invoice number each selected client will receive, in the exact order
+  // generateAll() assigns them (selectedClientIds order, skipping any client that no longer
+  // resolves), so the preview always matches what actually gets generated.
+  const upcomingInvoiceNumbers = {};
+  selectedClientIds
+    .map((id) => getClient(id))
+    .filter(Boolean)
+    .forEach((c, i) => {
+      upcomingInvoiceNumbers[c.id] = (business.nextInvoiceNumber || 1) + i;
+    });
+
   async function generateAll() {
     setError("");
     const toGenerate = selectedClientIds.map((id) => getClient(id)).filter(Boolean);
@@ -923,18 +1457,56 @@ export default function InvoiceGenerator() {
     try {
       let num = business.nextInvoiceNumber || 1;
       const pdfFiles = [];
+      const historyRecords = [];
+      const taxRate = (Number(business.taxRate) || 0) / 100;
+      const dueDateObj = new Date(invoiceDate + "T00:00:00");
+      dueDateObj.setMonth(dueDateObj.getMonth() + 1);
+      const dueDateStr = dueDateObj.toISOString().slice(0, 10);
 
       for (const client of toGenerate) {
         const lines = clientLines[client.id] || [];
-        const blob = buildInvoicePdfBlob(business, client, lines, num, invoiceDate);
+        const notes = clientNotes[client.id] || "";
+        const blob = buildInvoicePdfBlob(business, client, lines, num, invoiceDate, notes);
         const arrayBuffer = await blob.arrayBuffer();
         const safeName = (client.name || "client").replace(/[^a-z0-9]+/gi, "_").toLowerCase();
         pdfFiles.push({
           name: `invoice_${String(num).padStart(4, "0")}_${safeName}.pdf`,
           data: new Uint8Array(arrayBuffer),
         });
+
+        const subtotal = lines.reduce((sum, ln) => sum + lineTotal(ln), 0);
+        const taxAmount = lines.reduce((sum, ln) => sum + (ln.taxed ? lineTotal(ln) * taxRate : 0), 0);
+        historyRecords.push({
+          id: uid(),
+          invoiceNumber: num,
+          invoiceDate,
+          dueDate: dueDateStr,
+          clientId: client.id,
+          clientName: client.name,
+          clientAddress: client.address,
+          lines: lines.map((ln) => ({
+            serviceId: ln.serviceId || null,
+            description: ln.description,
+            serviceDescription: ln.serviceDescription || "",
+            quantity: ln.quantity,
+            amount: ln.amount,
+            taxed: !!ln.taxed,
+          })),
+          notes,
+          subtotal,
+          tax: taxAmount,
+          total: subtotal + taxAmount,
+          generatedAt: new Date().toISOString(),
+        });
+
         num += 1;
       }
+
+      setInvoiceHistory((h) => [...h, ...historyRecords]);
+      // Cancel any in-flight debounced draft save so it can't resurrect the just-completed
+      // batch after we clear it below.
+      if (draftSaveTimeout.current) clearTimeout(draftSaveTimeout.current);
+      localStorage.removeItem(DRAFT_STORAGE_KEY);
 
       const monthLabel = new Date(invoiceDate + "T00:00:00")
         .toLocaleDateString(undefined, { year: "numeric", month: "short" })
@@ -975,6 +1547,109 @@ export default function InvoiceGenerator() {
   function clearMonthlySelections() {
     setSelectedClientIds([]);
     setClientLines({});
+    setClientNotes({});
+  }
+
+  function toggleHistorySelected(id) {
+    setSelectedHistoryIds((ids) => (ids.includes(id) ? ids.filter((i) => i !== id) : [...ids, id]));
+  }
+
+  function toggleMonthExpanded(key) {
+    setExpandedMonths((m) => ({ ...m, [key]: !m[key] }));
+  }
+
+  // Matches each selected history record to a client (existing roster entry by id, or by
+  // name, or a freshly-created one if neither matches) and groups their line items/notes
+  // per client, combining multiple selected invoices for the same client together.
+  function resolveClientsForReuse(selected) {
+    let rosterSnapshot = clients;
+    const newClients = [];
+    const byClient = new Map();
+
+    selected.forEach((inv) => {
+      let clientId = inv.clientId && rosterSnapshot.some((c) => c.id === inv.clientId) ? inv.clientId : null;
+      if (!clientId) {
+        const match = rosterSnapshot.find((c) => c.name === inv.clientName);
+        if (match) {
+          clientId = match.id;
+        } else {
+          const newClient = { id: uid(), name: inv.clientName || "", address: inv.clientAddress || "" };
+          newClients.push(newClient);
+          rosterSnapshot = [...rosterSnapshot, newClient];
+          clientId = newClient.id;
+        }
+      }
+      if (!byClient.has(clientId)) byClient.set(clientId, { lines: [], notesList: [] });
+      const entry = byClient.get(clientId);
+      (inv.lines || []).forEach((ln) => {
+        entry.lines.push({
+          lineId: uid(),
+          serviceId: ln.serviceId || null,
+          description: ln.description,
+          serviceDescription: ln.serviceDescription || "",
+          quantity: ln.quantity,
+          amount: ln.amount,
+          taxed: !!ln.taxed,
+        });
+      });
+      if (inv.notes) entry.notesList.push(inv.notes);
+    });
+
+    return { byClient, newClients };
+  }
+
+  // Applies a resolved reuse: for each client, this REPLACES whatever is currently on the
+  // generation page (line items and notes) with the reused invoice's data, rather than
+  // merging. Invoice date resets to today; invoice numbers are assigned fresh at generation.
+  function applyReuse(byClient, newClients) {
+    if (newClients.length > 0) {
+      setClients((cs) => [...cs, ...newClients]);
+    }
+
+    setSelectedClientIds((ids) => {
+      const merged = new Set(ids);
+      byClient.forEach((_entry, clientId) => merged.add(clientId));
+      return Array.from(merged);
+    });
+
+    setClientLines((lines) => {
+      const updated = { ...lines };
+      byClient.forEach((entry, clientId) => {
+        updated[clientId] = entry.lines;
+      });
+      return updated;
+    });
+
+    setClientNotes((notes) => {
+      const updated = { ...notes };
+      byClient.forEach((entry, clientId) => {
+        updated[clientId] = entry.notesList.join("\n");
+      });
+      return updated;
+    });
+
+    setInvoiceDate(new Date().toISOString().slice(0, 10));
+    setSelectedHistoryIds([]);
+    setPendingReuse(null);
+    setShowSettings(false);
+  }
+
+  // Loads one or more past invoices back into the current batch as fresh, fully-editable
+  // entries. If any of the resolved clients already have an in-progress invoice on the
+  // generation page, asks for inline confirmation before replacing it; otherwise applies
+  // immediately.
+  function reuseSelectedHistory() {
+    const selected = invoiceHistory.filter((inv) => selectedHistoryIds.includes(inv.id));
+    if (selected.length === 0) return;
+
+    const { byClient, newClients } = resolveClientsForReuse(selected);
+    const hasConflict = Array.from(byClient.keys()).some((clientId) => selectedClientIds.includes(clientId));
+
+    if (hasConflict) {
+      setPendingReuse({ byClient, newClients });
+    } else {
+      applyReuse(byClient, newClients);
+    }
   }
 
   const inputStyle = { width: "100%" };
@@ -1027,6 +1702,7 @@ export default function InvoiceGenerator() {
               ["business", "Your business"],
               ["clients", `Client roster (${clients.length})`],
               ["services", `Services (${services.length})`],
+              ["history", `History (${invoiceHistory.length})`],
               ["backup", "Backup"],
             ].map(([key, label]) => (
               <button
@@ -1123,12 +1799,70 @@ export default function InvoiceGenerator() {
 
             {settingsTab === "clients" && (
               <div>
-                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 12, gap: 8 }}>
-                  <Btn size="sm" variant="ghost" icon="refresh" onClick={loadSampleClients}>
-                    Load sample clients
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6, gap: 8, flexWrap: "wrap" }}>
+                  <Btn
+                    size="sm"
+                    variant="secondary"
+                    icon="building-skyscraper"
+                    onClick={() => clientCsvInputRef.current && clientCsvInputRef.current.click()}
+                  >
+                    Import from CSV/Excel
                   </Btn>
                   <Btn size="sm" variant="secondary" icon="plus" onClick={addClient}>Add client</Btn>
+                  <input
+                    ref={clientCsvInputRef}
+                    type="file"
+                    accept=".csv,text/csv,.xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                    onChange={handleClientCsvFile}
+                    style={{ display: "none" }}
+                  />
                 </div>
+                <p style={{ fontSize: 12, color: "var(--color-text-tertiary)", margin: "0 0 12px" }}>
+                  Accepts CSV or Excel (.xlsx) files. Required columns: <strong>name</strong>, <strong>address</strong>. Optional: <strong>email</strong>.
+                </p>
+
+                {clientImportMessage && (
+                  <div
+                    style={{
+                      background: clientImportMessage.type === "error" ? "#FDECEC" : "#EAF4EE",
+                      border: `1px solid ${clientImportMessage.type === "error" ? "rgba(179,38,30,0.3)" : "rgba(60,122,110,0.3)"}`,
+                      color: clientImportMessage.type === "error" ? "#B3261E" : "#2E5F55",
+                      borderRadius: 10,
+                      padding: "10px 14px",
+                      marginBottom: 12,
+                      fontSize: 13,
+                    }}
+                  >
+                    {clientImportMessage.text}
+                  </div>
+                )}
+
+                {pendingClientImport && (
+                  <div
+                    style={{
+                      background: "#FDECEC",
+                      border: "1px solid rgba(179,38,30,0.3)",
+                      borderRadius: 10,
+                      padding: "10px 14px",
+                      marginBottom: 12,
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 12,
+                      flexWrap: "wrap",
+                    }}
+                  >
+                    <span style={{ fontSize: 13, color: "#B3261E" }}>
+                      Found {pendingClientImport.duplicates.length} duplicate{pendingClientImport.duplicates.length === 1 ? "" : "s"} (matched by name). Replace the existing entries with the imported versions, or skip duplicates and only add the new ones?
+                    </span>
+                    <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>
+                      <Btn size="sm" variant="secondary" onClick={() => resolveClientImportDuplicates("cancel")}>Cancel</Btn>
+                      <Btn size="sm" variant="secondary" onClick={() => resolveClientImportDuplicates("skip")}>Skip duplicates</Btn>
+                      <Btn size="sm" variant="danger" onClick={() => resolveClientImportDuplicates("replace")}>Replace duplicates</Btn>
+                    </div>
+                  </div>
+                )}
+
                 <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) minmax(0,1.3fr) 36px", gap: 8, fontSize: 12, color: "var(--color-text-tertiary)", padding: "0 4px 6px" }}>
                   <span>Client name</span>
                   <span>Address</span>
@@ -1160,14 +1894,73 @@ export default function InvoiceGenerator() {
 
             {settingsTab === "services" && (
               <div>
-                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 12, gap: 8 }}>
-                  <Btn size="sm" variant="ghost" icon="refresh" onClick={loadSampleServices}>
-                    Load sample services
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6, gap: 8, flexWrap: "wrap" }}>
+                  <Btn
+                    size="sm"
+                    variant="secondary"
+                    icon="building-skyscraper"
+                    onClick={() => serviceCsvInputRef.current && serviceCsvInputRef.current.click()}
+                  >
+                    Import from CSV/Excel
                   </Btn>
                   <Btn size="sm" variant="secondary" icon="plus" onClick={addService}>Add service</Btn>
+                  <input
+                    ref={serviceCsvInputRef}
+                    type="file"
+                    accept=".csv,text/csv,.xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                    onChange={handleServiceCsvFile}
+                    style={{ display: "none" }}
+                  />
                 </div>
-                <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) 140px 36px", gap: 8, fontSize: 12, color: "var(--color-text-tertiary)", padding: "0 4px 6px" }}>
+                <p style={{ fontSize: 12, color: "var(--color-text-tertiary)", margin: "0 0 12px" }}>
+                  Accepts CSV or Excel (.xlsx) files. Required columns: <strong>name</strong>, <strong>description</strong>, <strong>price</strong>.
+                </p>
+
+                {serviceImportMessage && (
+                  <div
+                    style={{
+                      background: serviceImportMessage.type === "error" ? "#FDECEC" : "#EAF4EE",
+                      border: `1px solid ${serviceImportMessage.type === "error" ? "rgba(179,38,30,0.3)" : "rgba(60,122,110,0.3)"}`,
+                      color: serviceImportMessage.type === "error" ? "#B3261E" : "#2E5F55",
+                      borderRadius: 10,
+                      padding: "10px 14px",
+                      marginBottom: 12,
+                      fontSize: 13,
+                    }}
+                  >
+                    {serviceImportMessage.text}
+                  </div>
+                )}
+
+                {pendingServiceImport && (
+                  <div
+                    style={{
+                      background: "#FDECEC",
+                      border: "1px solid rgba(179,38,30,0.3)",
+                      borderRadius: 10,
+                      padding: "10px 14px",
+                      marginBottom: 12,
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 12,
+                      flexWrap: "wrap",
+                    }}
+                  >
+                    <span style={{ fontSize: 13, color: "#B3261E" }}>
+                      Found {pendingServiceImport.duplicates.length} duplicate{pendingServiceImport.duplicates.length === 1 ? "" : "s"} (matched by name). Replace the existing entries with the imported versions, or skip duplicates and only add the new ones?
+                    </span>
+                    <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>
+                      <Btn size="sm" variant="secondary" onClick={() => resolveServiceImportDuplicates("cancel")}>Cancel</Btn>
+                      <Btn size="sm" variant="secondary" onClick={() => resolveServiceImportDuplicates("skip")}>Skip duplicates</Btn>
+                      <Btn size="sm" variant="danger" onClick={() => resolveServiceImportDuplicates("replace")}>Replace duplicates</Btn>
+                    </div>
+                  </div>
+                )}
+
+                <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) minmax(0,1.4fr) 120px 36px", gap: 8, fontSize: 12, color: "var(--color-text-tertiary)", padding: "0 4px 6px" }}>
                   <span>Service name</span>
+                  <span>Description</span>
                   <span>Default price ($)</span>
                   <span></span>
                 </div>
@@ -1176,7 +1969,7 @@ export default function InvoiceGenerator() {
                     key={service.id}
                     style={{
                       display: "grid",
-                      gridTemplateColumns: "minmax(0,1fr) 140px 36px",
+                      gridTemplateColumns: "minmax(0,1fr) minmax(0,1.4fr) 120px 36px",
                       gap: 8,
                       marginBottom: 6,
                       alignItems: "center",
@@ -1186,10 +1979,141 @@ export default function InvoiceGenerator() {
                     }}
                   >
                     <input value={service.name} onChange={(e) => updateService(service.id, "name", e.target.value)} placeholder="e.g. Consulting" />
+                    <input value={service.description || ""} onChange={(e) => updateService(service.id, "description", e.target.value)} placeholder="What this service includes" />
                     <input type="number" min="0" step="0.01" value={service.defaultAmount} onChange={(e) => updateService(service.id, "defaultAmount", e.target.value)} />
                     <IconBtn icon="trash" label="Remove service" variant="danger" onClick={() => removeService(service.id)} />
                   </div>
                 ))}
+              </div>
+            )}
+
+            {settingsTab === "history" && (
+              <div>
+                {invoiceHistory.length === 0 ? (
+                  <p style={{ fontSize: 13.5, color: "var(--color-text-secondary)", margin: 0 }}>
+                    No invoices generated yet. Once you generate invoices, they'll show up here grouped by month so you can reuse them for a new batch.
+                  </p>
+                ) : (
+                  <>
+                    {pendingReuse ? (
+                      <div
+                        style={{
+                          background: "#FDECEC",
+                          border: "1px solid rgba(179,38,30,0.3)",
+                          borderRadius: 10,
+                          padding: "10px 14px",
+                          marginBottom: 12,
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 12,
+                          flexWrap: "wrap",
+                        }}
+                      >
+                        <span style={{ fontSize: 13, color: "#B3261E" }}>
+                          Some of these clients already have invoices in progress. Reusing will replace them. Continue?
+                        </span>
+                        <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>
+                          <Btn size="sm" variant="secondary" onClick={() => setPendingReuse(null)}>Cancel</Btn>
+                          <Btn
+                            size="sm"
+                            variant="danger"
+                            onClick={() => applyReuse(pendingReuse.byClient, pendingReuse.newClients)}
+                          >
+                            Confirm
+                          </Btn>
+                        </div>
+                      </div>
+                    ) : (
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, gap: 8, flexWrap: "wrap" }}>
+                        <span style={{ fontSize: 13, color: "var(--color-text-secondary)" }}>
+                          {selectedHistoryIds.length} selected
+                        </span>
+                        <Btn
+                          size="sm"
+                          variant="primary"
+                          icon="refresh"
+                          onClick={reuseSelectedHistory}
+                          disabled={selectedHistoryIds.length === 0}
+                        >
+                          Reuse selected for new batch
+                        </Btn>
+                      </div>
+                    )}
+
+                    {groupInvoicesByMonth(invoiceHistory).map((group) => {
+                      const expanded = !!expandedMonths[group.key];
+                      return (
+                        <div key={group.key} style={{ border: `1px solid ${C.border}`, borderRadius: 10, marginBottom: 10, overflow: "hidden" }}>
+                          <button
+                            onClick={() => toggleMonthExpanded(group.key)}
+                            style={{
+                              width: "100%",
+                              display: "flex",
+                              justifyContent: "space-between",
+                              alignItems: "center",
+                              padding: "10px 14px",
+                              background: C.cream,
+                              border: "none",
+                              cursor: "pointer",
+                            }}
+                          >
+                            <span style={{ fontWeight: 500, color: C.navy, fontSize: 14 }}>
+                              {group.label} ({group.invoices.length})
+                            </span>
+                            <Icon name={expanded ? "chevron-up" : "chevron-down"} size={14} />
+                          </button>
+                          {expanded && (
+                            <div style={{ padding: "8px 10px" }}>
+                              <div style={{ display: "grid", gridTemplateColumns: "28px 70px minmax(0,1fr) 90px 90px", gap: 8, fontSize: 12, color: "var(--color-text-tertiary)", padding: "0 4px 6px" }}>
+                                <span></span>
+                                <span>Invoice #</span>
+                                <span>Client</span>
+                                <span>Date</span>
+                                <span style={{ textAlign: "right" }}>Total</span>
+                              </div>
+                              {group.invoices.map((inv, idx) => {
+                                const checked = selectedHistoryIds.includes(inv.id);
+                                return (
+                                  <label
+                                    key={inv.id}
+                                    style={{
+                                      display: "grid",
+                                      gridTemplateColumns: "28px 70px minmax(0,1fr) 90px 90px",
+                                      gap: 8,
+                                      alignItems: "center",
+                                      padding: "6px 4px",
+                                      borderRadius: 8,
+                                      cursor: "pointer",
+                                      background: checked ? "rgba(184,137,60,0.08)" : idx % 2 === 1 ? C.cream : "transparent",
+                                    }}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={() => toggleHistorySelected(inv.id)}
+                                      style={{ width: 16, height: 16, accentColor: C.brass }}
+                                    />
+                                    <span style={{ fontSize: 13, color: C.navy }}>#{String(inv.invoiceNumber).padStart(4, "0")}</span>
+                                    <span style={{ fontSize: 13, color: C.navy, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                                      {inv.clientName || "(unnamed client)"}
+                                    </span>
+                                    <span style={{ fontSize: 12, color: "var(--color-text-secondary)" }}>
+                                      {new Date(inv.invoiceDate + "T00:00:00").toLocaleDateString()}
+                                    </span>
+                                    <span style={{ fontSize: 13, textAlign: "right", color: C.navy, fontWeight: 500 }}>
+                                      ${money(inv.total)}
+                                    </span>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </>
+                )}
               </div>
             )}
 
@@ -1287,6 +2211,7 @@ export default function InvoiceGenerator() {
               clients={clients}
               selectedIds={selectedClientIds}
               onToggle={toggleClientSelected}
+              onAddAll={selectAllClients}
               onClose={() => setPickerOpen(false)}
             />
           )}
@@ -1363,8 +2288,59 @@ export default function InvoiceGenerator() {
                   <p style={{ fontWeight: 500, fontSize: 15, margin: 0, color: C.navy }}>{client.name || "(unnamed client)"}</p>
                   <p style={{ fontSize: 13, color: "var(--color-text-secondary)", margin: "2px 0 0" }}>{client.address}</p>
                 </div>
-                <IconBtn icon="x" label="Remove from batch" variant="secondary" onClick={() => removeSelectedClient(clientId)} />
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  {upcomingInvoiceNumbers[clientId] != null && (
+                    <span
+                      style={{
+                        fontSize: 12,
+                        fontWeight: 500,
+                        color: C.navy,
+                        background: C.brassLight,
+                        borderRadius: 999,
+                        padding: "3px 10px",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      Invoice #{String(upcomingInvoiceNumbers[clientId]).padStart(4, "0")}
+                    </span>
+                  )}
+                  <IconBtn icon="x" label="Remove from batch" variant="secondary" onClick={() => setRemoveConfirmFor(clientId)} />
+                </div>
               </div>
+
+              {removeConfirmFor === clientId && (
+                <div
+                  style={{
+                    background: "#FDECEC",
+                    border: "1px solid rgba(179,38,30,0.3)",
+                    borderRadius: 10,
+                    padding: "10px 14px",
+                    marginBottom: 12,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 12,
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <span style={{ fontSize: 13, color: "#B3261E" }}>
+                    Remove {client.name || "this client"} from this month's batch?
+                  </span>
+                  <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>
+                    <Btn size="sm" variant="secondary" onClick={() => setRemoveConfirmFor(null)}>Cancel</Btn>
+                    <Btn
+                      size="sm"
+                      variant="danger"
+                      onClick={() => {
+                        removeSelectedClient(clientId);
+                        setRemoveConfirmFor(null);
+                      }}
+                    >
+                      Confirm
+                    </Btn>
+                  </div>
+                </div>
+              )}
 
               {lines.length > 0 && (
                 <div style={{ marginBottom: 10 }}>
@@ -1407,21 +2383,34 @@ export default function InvoiceGenerator() {
                 </div>
               )}
 
-              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                <Select
-                  defaultValue=""
-                  onChange={(e) => {
-                    if (e.target.value) {
-                      addServiceToClient(clientId, e.target.value);
-                      e.target.value = "";
-                    }
-                  }}
+              <div style={{ position: "relative" }}>
+                <Btn
+                  variant="secondary"
+                  size="sm"
+                  icon="plus"
+                  onClick={() => setServicePickerFor((cur) => (cur === clientId ? null : clientId))}
+                  style={{ width: "100%" }}
                 >
-                  <option value="">+ Add a service to just this client...</option>
-                  {services.map((s) => (
-                    <option key={s.id} value={s.id}>{s.name || "(unnamed service)"} — ${money(s.defaultAmount)}</option>
-                  ))}
-                </Select>
+                  Add services to this client...
+                </Btn>
+                {servicePickerFor === clientId && (
+                  <MultiServicePicker
+                    services={services}
+                    existingServiceIds={lines.map((ln) => ln.serviceId)}
+                    onAdd={(ids) => addServicesToClient(clientId, ids)}
+                    onClose={() => setServicePickerFor(null)}
+                  />
+                )}
+              </div>
+
+              <div style={{ marginTop: 10 }}>
+                <label style={{ fontSize: 12, color: "var(--color-text-tertiary)" }}>Notes to customer (optional)</label>
+                <textarea
+                  value={clientNotes[clientId] || ""}
+                  onChange={(e) => updateClientNote(clientId, e.target.value)}
+                  placeholder="Anything you'd like to include at the bottom of this client's invoice..."
+                  style={{ width: "100%", minHeight: 60, border: `1px solid ${C.border}`, borderRadius: 8, padding: "8px 10px", fontSize: 13.5, fontFamily: "inherit" }}
+                />
               </div>
 
               <div style={{ marginTop: 10, paddingTop: 10, borderTop: `1px solid ${C.border}` }}>
@@ -1445,9 +2434,42 @@ export default function InvoiceGenerator() {
         })}
 
         {selectedClientIds.length > 0 && (
-          <Btn size="sm" variant="ghost" icon="x" onClick={clearMonthlySelections}>
-            Clear this month's batch
-          </Btn>
+          clearConfirmOpen ? (
+            <div
+              style={{
+                background: "#FDECEC",
+                border: "1px solid rgba(179,38,30,0.3)",
+                borderRadius: 10,
+                padding: "10px 14px",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 12,
+                flexWrap: "wrap",
+              }}
+            >
+              <span style={{ fontSize: 13, color: "#B3261E" }}>
+                Clear this month's batch? This removes all selected clients, their line items, and notes.
+              </span>
+              <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>
+                <Btn size="sm" variant="secondary" onClick={() => setClearConfirmOpen(false)}>Cancel</Btn>
+                <Btn
+                  size="sm"
+                  variant="danger"
+                  onClick={() => {
+                    clearMonthlySelections();
+                    setClearConfirmOpen(false);
+                  }}
+                >
+                  Confirm
+                </Btn>
+              </div>
+            </div>
+          ) : (
+            <Btn size="sm" variant="ghost" icon="x" onClick={() => setClearConfirmOpen(true)}>
+              Clear this month's batch
+            </Btn>
+          )
         )}
       </section>
 
